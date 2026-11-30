@@ -140,6 +140,7 @@ There is **no inbound webhook**. The app polls Twilio’s Messages API for inbou
 | Trigger | Behavior |
 | --- | --- |
 | Click **Send individual SMS** | Polls immediately before building the recipient list (applies new STOP/START), then optionally again after send |
+| Click **Check for new Registers** (Employees) | Same inbound poll on demand, then refreshes the employee list |
 
 There is no manual sync UI and no poll when merely opening Compose. Lookback: since `OptOutSyncState.LastPolledAt`, or **7 days** on the first run. No Twilio Console webhook URL is required (and none should be exposed for this app).
 
@@ -210,7 +211,7 @@ Ensure the app pool identity can write the SQLite file directory.
 ## Project layout
 
 - `Pages/Compose` — message + send status; polls Twilio for STOP/START on send only
-- `Pages/Employees` — CRUD + search + CSV upload/template + bulk active/inactive/delete
+- `Pages/Employees` — CRUD + search + CSV upload/template + bulk active/inactive/delete + Check for new Registers poll
 - `Pages/Admin/Users` — admin-only login management (+ email reset link)
 - `Pages/Admin/Config` — Integrations (Exchange Online + Twilio; encrypted overlay)
 - `Services/GraphEmailSender.cs` — Identity `IEmailSender` via Graph `Mail.Send`
