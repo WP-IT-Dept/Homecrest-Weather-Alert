@@ -12,11 +12,16 @@ public class IndexModel : PageModel
 {
     private readonly ApplicationDbContext _db;
     private readonly EmployeeCsvImporter _csvImporter;
+    private readonly TwilioOptOutPollService _optOutPoll;
 
-    public IndexModel(ApplicationDbContext db, EmployeeCsvImporter csvImporter)
+    public IndexModel(
+        ApplicationDbContext db,
+        EmployeeCsvImporter csvImporter,
+        TwilioOptOutPollService optOutPoll)
     {
         _db = db;
         _csvImporter = csvImporter;
+        _optOutPoll = optOutPoll;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -39,6 +44,24 @@ public class IndexModel : PageModel
     {
         var bytes = Encoding.UTF8.GetBytes(EmployeeCsvImporter.TemplateContents);
         return File(bytes, "text/csv", "employees-template.csv");
+    }
+
+    /// <summary>
+    /// Same Twilio inbound poll as Compose before/after send (START/STOP since LastPolledAt).
+    /// </summary>
+    public async Task<IActionResult> OnPostCheckRegistersAsync(CancellationToken cancellationToken)
+    {
+        var result = await _optOutPoll.PollAsync(cancellationToken);
+        if (result.Error is not null)
+        {
+            TempData["ErrorMessage"] = $"Register check failed: {result.Error}";
+            return RedirectToPage(new { q = Q });
+        }
+
+        TempData["StatusMessage"] =
+            $"Register check complete. Inbound scanned: {result.InboundMessagesScanned}; " +
+            $"new/reactivated (START): {result.OptInsApplied}; opted out (STOP): {result.OptOutsApplied}.";
+        return RedirectToPage(new { q = Q });
     }
 
     public async Task<IActionResult> OnPostImportAsync(CancellationToken cancellationToken)
