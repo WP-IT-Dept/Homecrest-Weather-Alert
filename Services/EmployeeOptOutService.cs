@@ -54,8 +54,10 @@ public class EmployeeOptOutService
     }
 
     /// <summary>
-    /// Opt-in via START: create an active employee when missing, or reactivate an existing one.
-    /// Does not overwrite a real Name; blank/placeholder names become <see cref="AddedViaSmsName"/>.
+    /// Opt-in via START: if the phone is already in the directory, never create a second row —
+    /// set <c>IsActive = true</c> and clear <c>OptedOutAt</c>. Only when the phone is new do we
+    /// create an employee named <see cref="AddedViaSmsName"/>. Real Names are not overwritten;
+    /// blank/placeholder names become <see cref="AddedViaSmsName"/>.
     /// </summary>
     public async Task<int?> ApplyOptInAsync(string? fromPhone, CancellationToken cancellationToken = default)
     {
@@ -66,6 +68,7 @@ public class EmployeeOptOutService
             return null;
         }
 
+        // Match by E.164 first — existing phones are reactivated, never duplicated.
         var match = await FindByPhoneAsync(e164, cancellationToken);
         var now = DateTimeOffset.UtcNow;
 
@@ -102,7 +105,7 @@ public class EmployeeOptOutService
         await _db.SaveChangesAsync(cancellationToken);
 
         _logger.LogInformation(
-            "Employee {EmployeeId} reactivated via inbound START ({Masked}).",
+            "Employee {EmployeeId} reactivated via inbound START ({Masked}) — no new row created.",
             match.Id,
             PhoneNormalizer.Mask(e164));
         return match.Id;

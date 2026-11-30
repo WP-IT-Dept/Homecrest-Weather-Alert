@@ -58,7 +58,7 @@ public class EmployeeOptOutServiceTests
     }
 
     [Fact]
-    public async Task ApplyOptIn_reactivates_without_overwriting_real_name()
+    public async Task ApplyOptIn_reactivates_existing_without_adding_duplicate()
     {
         await using var db = CreateDb();
         db.Employees.Add(new Employee
@@ -70,13 +70,38 @@ public class EmployeeOptOutServiceTests
             OptedOutAt = DateTimeOffset.UtcNow.AddDays(-1)
         });
         await db.SaveChangesAsync();
+        var existingId = (await db.Employees.SingleAsync()).Id;
 
         var service = new EmployeeOptOutService(db, NullLogger<EmployeeOptOutService>.Instance);
         var id = await service.ApplyOptInAsync("+15552223333");
 
-        Assert.NotNull(id);
+        Assert.Equal(existingId, id);
+        Assert.Equal(1, await db.Employees.CountAsync());
         var employee = await db.Employees.SingleAsync();
         Assert.Equal("Pat Real", employee.Name);
+        Assert.True(employee.IsActive);
+        Assert.Null(employee.OptedOutAt);
+    }
+
+    [Fact]
+    public async Task ApplyOptIn_on_already_active_does_not_create_second_row()
+    {
+        await using var db = CreateDb();
+        db.Employees.Add(new Employee
+        {
+            Name = "Already Active",
+            Phone = "+15556667777",
+            PhoneE164 = "+15556667777",
+            IsActive = true
+        });
+        await db.SaveChangesAsync();
+
+        var service = new EmployeeOptOutService(db, NullLogger<EmployeeOptOutService>.Instance);
+        await service.ApplyOptInAsync("+15556667777");
+
+        Assert.Equal(1, await db.Employees.CountAsync());
+        var employee = await db.Employees.SingleAsync();
+        Assert.Equal("Already Active", employee.Name);
         Assert.True(employee.IsActive);
         Assert.Null(employee.OptedOutAt);
     }

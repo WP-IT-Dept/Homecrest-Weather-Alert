@@ -132,8 +132,8 @@ There is **no inbound webhook**. The app polls Twilio’s Messages API for inbou
 
 **START** / `UNSTOP` / `YES` (case-insensitive):
 
-1. If the phone is not in the directory: create an employee named **Added via SMS**, phone E.164, `IsActive = true`
-2. If the phone already exists: reactivate, clear `OptedOutAt`; keep a real Name (only blank/placeholder names become **Added via SMS**)
+1. If the phone is **new**: create one employee named **Added via SMS**, phone E.164, `IsActive = true`
+2. If the phone **already exists**: do **not** add again — set `IsActive = true`, clear `OptedOutAt`; keep a real Name (only blank/placeholder names become **Added via SMS**)
 
 **When the poll runs**
 
