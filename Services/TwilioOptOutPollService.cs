@@ -9,13 +9,14 @@ namespace HomecrestWeatherAlert.Services;
 public record OptOutPollResult(
     int InboundMessagesScanned,
     int OptOutsApplied,
+    int OptInsApplied,
     DateTimeOffset PolledAt,
     DateTimeOffset LookbackFrom,
     string? Error);
 
 public class TwilioOptOutPollService
 {
-    /// <summary>When no prior poll exists, look back this far for inbound STOP messages.</summary>
+    /// <summary>When no prior poll exists, look back this far for inbound STOP/START messages.</summary>
     public static readonly TimeSpan DefaultLookback = TimeSpan.FromDays(7);
 
     private readonly ApplicationDbContext _db;
@@ -63,7 +64,8 @@ public class TwilioOptOutPollService
 
     /// <summary>
     /// Lists Messages sent <em>to</em> our From number since the last poll (inbound replies),
-    /// applies STOP keywords, and advances <see cref="OptOutSyncState.LastPolledAt"/>.
+    /// applies STOP opt-out and START opt-in keywords, and advances
+    /// <see cref="OptOutSyncState.LastPolledAt"/>.
     /// </summary>
     public async Task<OptOutPollResult> PollAsync(CancellationToken cancellationToken = default)
     {
@@ -72,7 +74,7 @@ public class TwilioOptOutPollService
         var options = _settings.GetTwilio();
         if (!options.IsConfigured)
         {
-            return new OptOutPollResult(0, 0, polledAt, polledAt, "Twilio is not configured.");
+            return new OptOutPollResult(0, 0, 0, polledAt, polledAt, "Twilio is not configured.");
         }
 
         var state = await EnsureSyncStateAsync(cancellationToken);
@@ -91,35 +93,44 @@ public class TwilioOptOutPollService
                 limit: 1000);
 
             var scanned = 0;
-            var applied = 0;
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var optOuts = 0;
+            var optIns = 0;
 
-            foreach (var message in messages)
+            // Oldest first so a phone's final STOP/START in the window wins.
+            var inbound = messages
+                .Where(m => m.Direction == MessageResource.DirectionEnum.Inbound)
+                .OrderBy(m => m.DateSent ?? DateTime.MinValue)
+                .ToList();
+
+            foreach (var message in inbound)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                if (message.Direction != MessageResource.DirectionEnum.Inbound)
-                {
-                    continue;
-                }
-
                 scanned++;
 
-                if (!SmsOptOutKeywords.IsOptOut(message.Body))
-                {
-                    continue;
-                }
-
                 var from = message.From?.ToString();
-                if (string.IsNullOrWhiteSpace(from) || !seen.Add(from))
+                if (string.IsNullOrWhiteSpace(from))
                 {
                     continue;
                 }
 
-                var id = await _optOut.ApplyOptOutAsync(from, cancellationToken);
-                if (id.HasValue)
+                if (SmsOptOutKeywords.IsOptOut(message.Body))
                 {
-                    applied++;
+                    var id = await _optOut.ApplyOptOutAsync(from, cancellationToken);
+                    if (id.HasValue)
+                    {
+                        optOuts++;
+                    }
+
+                    continue;
+                }
+
+                if (SmsOptInKeywords.IsOptIn(message.Body))
+                {
+                    var id = await _optOut.ApplyOptInAsync(from, cancellationToken);
+                    if (id.HasValue)
+                    {
+                        optIns++;
+                    }
                 }
             }
 
@@ -127,22 +138,25 @@ public class TwilioOptOutPollService
             await _db.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(
-                "Opt-out poll complete: scanned {Scanned} inbound, applied {Applied}, lookback from {From:o}.",
+                "Opt-out/in poll complete: scanned {Scanned} inbound, opt-outs {OptOuts}, opt-ins {OptIns}, lookback from {From:o}.",
                 scanned,
-                applied,
+                optOuts,
+                optIns,
                 lookbackFrom);
 
             return new OptOutPollResult(
                 scanned,
-                applied,
+                optOuts,
+                optIns,
                 polledAt,
                 new DateTimeOffset(DateTime.SpecifyKind(lookbackFrom, DateTimeKind.Utc)),
                 null);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Opt-out poll failed.");
+            _logger.LogError(ex, "Opt-out/in poll failed.");
             return new OptOutPollResult(
+                0,
                 0,
                 0,
                 polledAt,

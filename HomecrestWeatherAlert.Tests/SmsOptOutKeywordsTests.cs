@@ -17,6 +17,8 @@ public class SmsOptOutKeywordsTests
     [InlineData("  stop  ", true)]
     [InlineData("PLEASE STOP", false)]
     [InlineData("START", false)]
+    [InlineData("UNSTOP", false)]
+    [InlineData("YES", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
     public void IsOptOut_recognizes_common_keywords(string? body, bool expected)

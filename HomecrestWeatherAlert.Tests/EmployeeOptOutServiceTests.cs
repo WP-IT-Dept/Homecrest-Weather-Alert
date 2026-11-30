@@ -40,6 +40,70 @@ public class EmployeeOptOutServiceTests
         Assert.Null(id);
     }
 
+    [Fact]
+    public async Task ApplyOptIn_creates_employee_when_missing()
+    {
+        await using var db = CreateDb();
+        var service = new EmployeeOptOutService(db, NullLogger<EmployeeOptOutService>.Instance);
+
+        var id = await service.ApplyOptInAsync("+1 555 777 8888");
+
+        Assert.NotNull(id);
+        var employee = await db.Employees.SingleAsync();
+        Assert.Equal(EmployeeOptOutService.AddedViaSmsName, employee.Name);
+        Assert.Equal("+15557778888", employee.PhoneE164);
+        Assert.Equal("+15557778888", employee.Phone);
+        Assert.True(employee.IsActive);
+        Assert.Null(employee.OptedOutAt);
+    }
+
+    [Fact]
+    public async Task ApplyOptIn_reactivates_without_overwriting_real_name()
+    {
+        await using var db = CreateDb();
+        db.Employees.Add(new Employee
+        {
+            Name = "Pat Real",
+            Phone = "5552223333",
+            PhoneE164 = "+15552223333",
+            IsActive = false,
+            OptedOutAt = DateTimeOffset.UtcNow.AddDays(-1)
+        });
+        await db.SaveChangesAsync();
+
+        var service = new EmployeeOptOutService(db, NullLogger<EmployeeOptOutService>.Instance);
+        var id = await service.ApplyOptInAsync("+15552223333");
+
+        Assert.NotNull(id);
+        var employee = await db.Employees.SingleAsync();
+        Assert.Equal("Pat Real", employee.Name);
+        Assert.True(employee.IsActive);
+        Assert.Null(employee.OptedOutAt);
+    }
+
+    [Fact]
+    public async Task ApplyOptIn_sets_placeholder_name_when_blank()
+    {
+        await using var db = CreateDb();
+        db.Employees.Add(new Employee
+        {
+            Name = "   ",
+            Phone = "+15554445555",
+            PhoneE164 = "+15554445555",
+            IsActive = false,
+            OptedOutAt = DateTimeOffset.UtcNow.AddHours(-2)
+        });
+        await db.SaveChangesAsync();
+
+        var service = new EmployeeOptOutService(db, NullLogger<EmployeeOptOutService>.Instance);
+        await service.ApplyOptInAsync("+15554445555");
+
+        var employee = await db.Employees.SingleAsync();
+        Assert.Equal(EmployeeOptOutService.AddedViaSmsName, employee.Name);
+        Assert.True(employee.IsActive);
+        Assert.Null(employee.OptedOutAt);
+    }
+
     private static ApplicationDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
