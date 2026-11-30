@@ -6,7 +6,7 @@ Internal ASP.NET Core (Razor Pages) app for Homecrest staff to compose weather a
 
 - Cookie authentication (ASP.NET Core Identity) with roles **User** and **Admin**
 - Compose & send: one Twilio `MessageResource.Create` **per recipient** (never group SMS); only **active** employees are messaged
-- Employee directory: searchable name + phone CRUD; CSV template + upload; bulk active/inactive/delete; US → E.164; SMS **STOP** opt-out (via Twilio Message **poll**, not a public webhook) sets inactive and records `OptedOutAt`
+- Employee directory: searchable name + phone CRUD; CSV template + upload; bulk active/inactive/delete; US → E.164; SMS **STOP** opt-out / **START** opt-in (via Twilio Message **poll**, not a public webhook)
 - Admin user management: create, disable/enable, reset password (set or **email reset link**), grant/revoke **Admin** role (Admin-only). The seed account `admin@homecrest.local` cannot be disabled or demoted.
 - **Integrations** (Admin): Exchange Online / Microsoft Graph email + Twilio credentials, editable without redeploy
 - Identity `IEmailSender` sends via Graph `Mail.Send` (password reset / welcome emails)
@@ -120,21 +120,26 @@ Admins open **Integrations** to view/edit Exchange Online and Twilio settings:
 - Values are merged over appsettings/env and saved to **`App_Data/integrations.protected`**, encrypted with ASP.NET Core **Data Protection** (keys in `App_Data/keys`). Not stored as plaintext in SQLite.
 - Grant the IIS app pool identity **Modify** on `App_Data\` (same idea as the SQLite folder). Back up `App_Data\keys` with the protected file — losing keys makes the overlay unreadable (fall back to env/User Secrets and re-save).
 
-### STOP / opt-out (Twilio poll — no public webhook)
+### STOP / START (Twilio poll — no public webhook)
 
-There is **no inbound webhook**. The app polls Twilio’s Messages API for inbound SMS **to** the From number.
+There is **no inbound webhook**. The app polls Twilio’s Messages API for inbound SMS **to** the From number (on send).
 
-When an inbound body matches **STOP** / `STOPALL` / `UNSUBSCRIBE` / `CANCEL` / `END` / `QUIT` (case-insensitive):
+**STOP** / `STOPALL` / `UNSUBSCRIBE` / `CANCEL` / `END` / `QUIT` (case-insensitive):
 
 1. Match `From` → employee phone (E.164)
 2. Set `IsActive = false` and `OptedOutAt` (UTC, first opt-out kept)
 3. Compose skips inactive employees
 
+**START** / `UNSTOP` / `YES` (case-insensitive):
+
+1. If the phone is **new**: create one employee named **Added via SMS**, phone E.164, `IsActive = true`
+2. If the phone **already exists**: do **not** add again — set `IsActive = true`, clear `OptedOutAt`; keep a real Name (only blank/placeholder names become **Added via SMS**)
+
 **When the poll runs**
 
 | Trigger | Behavior |
 | --- | --- |
-| Click **Send individual SMS** | Polls immediately before building the recipient list (skips newly opted-out people), then optionally again after send |
+| Click **Send individual SMS** | Polls immediately before building the recipient list (applies new STOP/START), then optionally again after send |
 
 There is no manual sync UI and no poll when merely opening Compose. Lookback: since `OptOutSyncState.LastPolledAt`, or **7 days** on the first run. No Twilio Console webhook URL is required (and none should be exposed for this app).
 
@@ -204,13 +209,14 @@ Ensure the app pool identity can write the SQLite file directory.
 
 ## Project layout
 
-- `Pages/Compose` — message + send status; polls Twilio for STOP opt-outs on send only
+- `Pages/Compose` — message + send status; polls Twilio for STOP/START on send only
 - `Pages/Employees` — CRUD + search + CSV upload/template + bulk active/inactive/delete
 - `Pages/Admin/Users` — admin-only login management (+ email reset link)
 - `Pages/Admin/Config` — Integrations (Exchange Online + Twilio; encrypted overlay)
 - `Services/GraphEmailSender.cs` — Identity `IEmailSender` via Graph `Mail.Send`
 - `Services/IntegrationsSettingsService.cs` — Data Protection–encrypted settings overlay
-- `Services/TwilioOptOutPollService.cs` — MessageResource.Read poll for inbound STOP
+- `Services/TwilioOptOutPollService.cs` — MessageResource.Read poll for inbound STOP/START
+- `Services/SmsOptInKeywords.cs` — START / UNSTOP / YES
 - `Services/TwilioSmsSender.cs` — one Create per recipient
 - `Services/PhoneNormalizer.cs` — US → E.164
 - `Data/SeedData.cs` — roles + default admin
